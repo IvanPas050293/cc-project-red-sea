@@ -1,0 +1,36 @@
+# Claude Code: локальные настройки, сессии и потенциальные секреты
+.claude/
+
+# Переменные окружения и секреты
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Зависимости
+node_modules/
+
+# Next.js и результаты сборки
+.next/
+out/
+build/
+dist/
+
+# Тесты Playwright
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+coverage/
+
+# Логи
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Временные файлы ОС и редакторов
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
