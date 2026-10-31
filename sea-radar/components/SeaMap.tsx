@@ -2,7 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { MAP_CONFIG } from "../config/map-config";
-import { DEMO_VESSEL } from "../config/vessels";
+import {
+  advanceDemoFleet,
+  DEMO_TICK_MS,
+  initializeDemoFleet,
+  type DemoFleetState,
+} from "../config/vessel-motion";
+import { DEMO_VESSELS, type DemoVessel } from "../config/vessels";
 
 function formatSpeed(speedKnots: number | null): string {
   if (speedKnots === null) return "Нет данных";
@@ -29,11 +35,43 @@ function formatTimestamp(timestamp: string): string {
   return `${time} UTC`;
 }
 
+function createVesselIcon(
+  leaflet: typeof import("leaflet"),
+  vessel: DemoVessel,
+) {
+  const isCourseKnown = vessel.courseDeg !== null;
+
+  return leaflet.divIcon({
+    className: "vessel-marker-wrapper",
+    html: `<span class="vessel-marker ${isCourseKnown ? "vessel-marker--course" : "vessel-marker--neutral"}" style="--course-deg: ${vessel.courseDeg ?? 0}deg"></span>`,
+    iconSize: [32, 32],
+    iconAnchor: [16, 16],
+  });
+}
+
+function updateMarkerAttributes(
+  marker: import("leaflet").Marker,
+  vessel: DemoVessel,
+) {
+  const markerElement = marker.getElement();
+  markerElement?.setAttribute("data-vessel-id", vessel.id);
+  markerElement?.setAttribute(
+    "data-icon",
+    vessel.courseDeg === null ? "neutral" : "course",
+  );
+}
+
 export default function SeaMap() {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const [selectedVesselId, setSelectedVesselId] = useState<string | null>(null);
+  const [fleetState, setFleetState] = useState<DemoFleetState>(() =>
+    initializeDemoFleet(DEMO_VESSELS, new Date().toISOString()),
+  );
+  const fleetStateRef = useRef(fleetState);
+  const leafletRef = useRef<typeof import("leaflet") | null>(null);
+  const markersRef = useRef(new Map<string, import("leaflet").Marker>());
   const selectedVessel =
-    selectedVesselId === DEMO_VESSEL.id ? DEMO_VESSEL : null;
+    fleetState.vessels.find((vessel) => vessel.id === selectedVesselId) ?? null;
 
   useEffect(() => {
     const container = mapContainerRef.current;
@@ -45,45 +83,38 @@ export default function SeaMap() {
 
     void import("leaflet").then((L) => {
       if (disposed) return;
+      leafletRef.current = L;
 
       const bounds = L.latLngBounds(
         MAP_CONFIG.regionBounds[0],
         MAP_CONFIG.regionBounds[1],
       );
 
-      map = L.map(container, {
+      const activeMap = L.map(container, {
         maxBounds: bounds,
         maxBoundsViscosity: 1,
       }).setView(MAP_CONFIG.initialCenter, MAP_CONFIG.initialZoom);
+      map = activeMap;
 
       L.tileLayer(MAP_CONFIG.tileUrl, {
         attribution: MAP_CONFIG.attribution,
         maxZoom: MAP_CONFIG.maxZoom,
-      }).addTo(map);
+      }).addTo(activeMap);
 
-      const isCourseKnown = DEMO_VESSEL.courseDeg !== null;
-      const marker = L.marker([DEMO_VESSEL.lat, DEMO_VESSEL.lon], {
-        icon: L.divIcon({
-          className: "vessel-marker-wrapper",
-          html: `<span class="vessel-marker ${isCourseKnown ? "vessel-marker--course" : "vessel-marker--neutral"}" style="--course-deg: ${DEMO_VESSEL.courseDeg ?? 0}deg"></span>`,
-          iconSize: [32, 32],
-          iconAnchor: [16, 16],
-        }),
-        title: DEMO_VESSEL.name ?? DEMO_VESSEL.id,
-        alt: DEMO_VESSEL.name ?? DEMO_VESSEL.id,
-        keyboard: false,
-      }).addTo(map);
+      fleetStateRef.current.vessels.forEach((vessel) => {
+        const marker = L.marker([vessel.lat, vessel.lon], {
+          icon: createVesselIcon(L, vessel),
+          title: vessel.name ?? vessel.id,
+          alt: vessel.name ?? vessel.id,
+          keyboard: false,
+        }).addTo(activeMap);
 
-      marker.on("click", () => {
-        setSelectedVesselId(DEMO_VESSEL.id);
+        marker.on("click", () => {
+          setSelectedVesselId(vessel.id);
+        });
+        markersRef.current.set(vessel.id, marker);
+        updateMarkerAttributes(marker, vessel);
       });
-
-      const markerElement = marker.getElement();
-      markerElement?.setAttribute("data-vessel-id", DEMO_VESSEL.id);
-      markerElement?.setAttribute(
-        "data-icon",
-        isCourseKnown ? "course" : "neutral",
-      );
 
       resizeObserver = new ResizeObserver(() => {
         map?.invalidateSize({ pan: false });
@@ -95,8 +126,52 @@ export default function SeaMap() {
       disposed = true;
       resizeObserver?.disconnect();
       map?.remove();
+      markersRef.current.clear();
+      leafletRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const startTimestamp = new Date().toISOString();
+    const initialState = initializeDemoFleet(DEMO_VESSELS, startTimestamp);
+    fleetStateRef.current = initialState;
+    setFleetState(initialState);
+
+    let intervalId: number;
+    intervalId = window.setInterval(() => {
+      const nextState = advanceDemoFleet(
+        fleetStateRef.current,
+        new Date().toISOString(),
+      );
+      if (nextState === fleetStateRef.current) {
+        window.clearInterval(intervalId);
+        return;
+      }
+
+      fleetStateRef.current = nextState;
+      setFleetState(nextState);
+
+      if (nextState.vessels.every((vessel) => vessel.speedKnots === 0)) {
+        window.clearInterval(intervalId);
+      }
+    }, DEMO_TICK_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  useEffect(() => {
+    const leaflet = leafletRef.current;
+    if (!leaflet) return;
+
+    fleetState.vessels.forEach((vessel) => {
+      const marker = markersRef.current.get(vessel.id);
+      if (!marker) return;
+
+      marker.setLatLng([vessel.lat, vessel.lon]);
+      marker.setIcon(createVesselIcon(leaflet, vessel));
+      updateMarkerAttributes(marker, vessel);
+    });
+  }, [fleetState]);
 
   return (
     <main className="map-screen">
