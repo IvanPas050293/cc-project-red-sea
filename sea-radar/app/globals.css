@@ -24,12 +24,46 @@ body {
   z-index: 1000;
   top: 16px;
   left: 56px;
+  width: min(340px, calc(100vw - 88px));
   padding: 10px 14px;
   border-radius: 4px;
   background: #fff;
   color: #17212b;
   box-shadow: 0 1px 5px rgb(0 0 0 / 35%);
-  font: 600 14px/1.4 Arial, sans-serif;
+  font: 14px/1.4 Arial, sans-serif;
+}
+
+.map-panel__source {
+  margin: 0;
+  font-weight: 600;
+}
+
+.vessel-card {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #d9e0e6;
+}
+
+.vessel-card__title {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+
+.vessel-card__details {
+  display: grid;
+  grid-template-columns: minmax(110px, auto) 1fr;
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.vessel-card__details dt {
+  color: #526273;
+}
+
+.vessel-card__details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
 }
 
 .vessel-marker-wrapper {

@@ -1,11 +1,39 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MAP_CONFIG } from "../config/map-config";
 import { DEMO_VESSEL } from "../config/vessels";
 
+function formatSpeed(speedKnots: number | null): string {
+  if (speedKnots === null) return "Нет данных";
+  return `${Number(speedKnots.toFixed(1))} уз`;
+}
+
+function formatCourse(courseDeg: number | null): string {
+  if (courseDeg === null) return "Нет данных";
+  return `${Math.round(courseDeg) % 360}°`;
+}
+
+function formatTimestamp(timestamp: string): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return "Нет данных";
+
+  const time = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "UTC",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).format(date);
+
+  return `${time} UTC`;
+}
+
 export default function SeaMap() {
   const mapContainerRef = useRef<HTMLDivElement>(null);
+  const [selectedVesselId, setSelectedVesselId] = useState<string | null>(null);
+  const selectedVessel =
+    selectedVesselId === DEMO_VESSEL.id ? DEMO_VESSEL : null;
 
   useEffect(() => {
     const container = mapContainerRef.current;
@@ -46,6 +74,10 @@ export default function SeaMap() {
         keyboard: false,
       }).addTo(map);
 
+      marker.on("click", () => {
+        setSelectedVesselId(DEMO_VESSEL.id);
+      });
+
       const markerElement = marker.getElement();
       markerElement?.setAttribute("data-vessel-id", DEMO_VESSEL.id);
       markerElement?.setAttribute(
@@ -74,8 +106,35 @@ export default function SeaMap() {
         role="region"
         aria-label="Карта пролива Дувр"
       />
-      <aside className="map-panel" aria-label="Источник данных">
-        Демонстрационные данные
+      <aside className="map-panel" aria-label="Источник данных и сведения о судне">
+        <p className="map-panel__source">Демонстрационные данные</p>
+        {selectedVessel && (
+          <section className="vessel-card" aria-label="Карточка судна">
+            <h2 className="vessel-card__title">Судно {selectedVessel.id}</h2>
+            <dl className="vessel-card__details">
+              <dt>Идентификатор</dt>
+              <dd>{selectedVessel.id}</dd>
+              <dt>Название</dt>
+              <dd>{selectedVessel.name ?? "Нет данных"}</dd>
+              <dt>Координаты</dt>
+              <dd>
+                {selectedVessel.lat.toFixed(5)}, {selectedVessel.lon.toFixed(5)}
+              </dd>
+              <dt>Скорость</dt>
+              <dd>{formatSpeed(selectedVessel.speedKnots)}</dd>
+              <dt>Курс</dt>
+              <dd>{formatCourse(selectedVessel.courseDeg)}</dd>
+              <dt>Время сообщения</dt>
+              <dd>{formatTimestamp(selectedVessel.timestamp)}</dd>
+              <dt>Источник</dt>
+              <dd>
+                {selectedVessel.source === "demo"
+                  ? "Демонстрационные данные"
+                  : "AISStream"}
+              </dd>
+            </dl>
+          </section>
+        )}
       </aside>
     </main>
   );
