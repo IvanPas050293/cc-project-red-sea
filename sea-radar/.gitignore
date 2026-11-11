@@ -35,3 +35,9 @@ Thumbs.db
 .idea/
 .vscode/
 *.tsbuildinfo
+
+# Playwright
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/
