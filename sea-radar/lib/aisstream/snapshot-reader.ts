@@ -8,7 +8,6 @@ export type AISStreamErrorCode =
   | "connect_failed"
   | "provider_error"
   | "disconnected"
-  | "message_timeout"
   | "internal";
 
 const ERROR_MESSAGES: Record<AISStreamErrorCode, string> = {
@@ -16,7 +15,6 @@ const ERROR_MESSAGES: Record<AISStreamErrorCode, string> = {
   connect_failed: "Не удалось подключиться к источнику",
   provider_error: "Источник вернул ошибку",
   disconnected: "Соединение с источником разорвано",
-  message_timeout: "Источник не прислал сообщение за 15 секунд",
   internal: "Внутренняя ошибка сервера",
 };
 
@@ -151,7 +149,7 @@ export function readFirstAISMessage(
     };
 
     const onError = () => {
-      rejectWith(opened ? "provider_error" : "connect_failed");
+      rejectWith(subscribed ? "provider_error" : "connect_failed");
     };
 
     const onClose = () => {
@@ -160,10 +158,13 @@ export function readFirstAISMessage(
 
     const onAbort = () => rejectWith("internal");
 
-    timeoutId = setTimeout(
-      () => rejectWith("message_timeout"),
-      timeoutMs,
-    );
+    timeoutId = setTimeout(() => {
+      if (subscribed) {
+        resolveWith({ raw: null, collectedAt: now().toISOString() });
+      } else {
+        rejectWith("connect_failed");
+      }
+    }, timeoutMs);
 
     if (options.signal?.aborted) {
       rejectWith("internal");
@@ -180,6 +181,16 @@ export function readFirstAISMessage(
     } catch {
       rejectWith("connect_failed");
     }
+  });
+}
+
+export function createSnapshotSuccessResponse(
+  result: FirstMessageResult,
+): Response {
+  return Response.json({
+    ok: true,
+    raw: result.raw,
+    collectedAt: result.collectedAt,
   });
 }
 

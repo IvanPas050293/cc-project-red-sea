@@ -2,6 +2,7 @@ import { getAISStreamApiKey } from "../../../config/aisstream-key";
 import {
   AISStreamError,
   createSnapshotErrorResponse,
+  createSnapshotSuccessResponse,
   readFirstAISMessage,
 } from "../../../lib/aisstream/snapshot-reader";
 
@@ -23,11 +24,7 @@ export async function GET(request: Request): Promise<Response> {
       signal: request.signal,
     });
 
-    return Response.json({
-      ok: true,
-      raw: result.raw,
-      collectedAt: result.collectedAt,
-    });
+    return createSnapshotSuccessResponse(result);
   } catch (error) {
     return createSnapshotErrorResponse(error, attemptedAt);
   }

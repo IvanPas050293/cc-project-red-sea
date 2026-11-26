@@ -5,6 +5,7 @@ import {
   AISSTREAM_SOCKET_URL,
   AISSTREAM_TIMEOUT_MS,
   createSnapshotErrorResponse,
+  createSnapshotSuccessResponse,
   readFirstAISMessage,
 } from '../lib/aisstream/snapshot-reader';
 
@@ -95,15 +96,34 @@ test('При открытии сокета отправляет подписку
   expect(socket.closeCalls).toBe(1);
 });
 
-test('Через 15 секунд без первого сообщения возвращает HTTP 502', async () => {
+test('После 15 секунд без сообщения возвращает успешный пустой ответ', async () => {
   expect(AISSTREAM_TIMEOUT_MS).toBe(15_000);
 
   const socket = new MockWebSocket();
   const resultPromise = readFirstAISMessage('test-key', {
     createWebSocket: () => fakeSocket(socket),
     timeoutMs: 10,
+    now: () => new Date('2026-01-02T03:04:05.000Z'),
   });
   socket.open();
+
+  const result = await resultPromise;
+  const response = createSnapshotSuccessResponse(result);
+  expect(response.status).toBe(200);
+  await expect(response.json()).resolves.toEqual({
+    ok: true,
+    raw: null,
+    collectedAt: '2026-01-02T03:04:05.000Z',
+  });
+  expect(socket.closeCalls).toBe(1);
+});
+
+test('Если за срок не удалось подключиться, возвращает HTTP 502', async () => {
+  const socket = new MockWebSocket();
+  const resultPromise = readFirstAISMessage('test-key', {
+    createWebSocket: () => fakeSocket(socket),
+    timeoutMs: 10,
+  });
 
   let error: unknown;
   try {
@@ -122,8 +142,8 @@ test('Через 15 секунд без первого сообщения воз
     ok: false,
     attemptedAt: '2026-01-02T03:00:00.000Z',
     error: {
-      code: 'message_timeout',
-      message: 'Источник не прислал сообщение за 15 секунд',
+      code: 'connect_failed',
+      message: 'Не удалось подключиться к источнику',
     },
   });
   expect(socket.closeCalls).toBe(1);
