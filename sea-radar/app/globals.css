@@ -33,9 +33,35 @@ body {
   font: 14px/1.4 Arial, sans-serif;
 }
 
+.snapshot-button {
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 4px;
+  background: #155e75;
+  color: #fff;
+  cursor: pointer;
+  font: 600 14px/1.4 Arial, sans-serif;
+}
+
+.snapshot-button:hover:not(:disabled) {
+  background: #0e4f63;
+}
+
+.snapshot-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 .map-panel__source {
   margin: 0;
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.map-panel__message {
+  margin: 10px 0 0;
 }
 
 .vessel-card {

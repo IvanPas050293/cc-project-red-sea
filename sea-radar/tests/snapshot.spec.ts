@@ -1,13 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { MAP_CONFIG } from '../config/map-config';
 import {
-  AISStreamError,
   AISSTREAM_SOCKET_URL,
-  AISSTREAM_TIMEOUT_MS,
-  createSnapshotErrorResponse,
-  createSnapshotSuccessResponse,
-  readFirstAISMessage,
+  createAISStreamEventSource,
 } from '../lib/aisstream/snapshot-reader';
+import type { SnapshotSourceEvent } from '../lib/aisstream/snapshot-collector';
 
 class MockWebSocket {
   sentMessages: string[] = [];
@@ -61,20 +58,24 @@ class MockWebSocket {
   fail(): void {
     this.emit('error', new Event('error'));
   }
+
+  disconnect(): void {
+    this.emit('close', new Event('close'));
+  }
 }
 
 const fakeSocket = (socket: MockWebSocket) => socket as unknown as WebSocket;
 
-test('При открытии сокета отправляет подписку и возвращает первое сообщение', async () => {
+test('Открывает сокет и сразу отправляет подписку на район', async () => {
   const socket = new MockWebSocket();
-  const resultPromise = readFirstAISMessage('test-key', {
+  const source = createAISStreamEventSource('test-key', {
     createWebSocket: (url) => {
       expect(url).toBe(AISSTREAM_SOCKET_URL);
       return fakeSocket(socket);
     },
-    timeoutMs: 1_000,
-    now: () => new Date('2026-01-02T03:04:05.000Z'),
   });
+  const events: SnapshotSourceEvent[] = [];
+  source.subscribe((event) => events.push(event));
 
   socket.open();
   expect(JSON.parse(socket.sentMessages[0])).toEqual({
@@ -83,98 +84,57 @@ test('При открытии сокета отправляет подписку
     FilterMessageTypes: ['PositionReport'],
   });
 
-  const raw = {
+  const report = {
+    MessageType: 'PositionReport',
     MetaData: { MMSI: 123456789 },
     Message: { PositionReport: { Latitude: 51.01, Longitude: 1.51 } },
   };
-  socket.message(JSON.stringify(raw));
+  socket.message(JSON.stringify(report));
+  await Promise.resolve();
 
-  await expect(resultPromise).resolves.toEqual({
-    raw,
-    collectedAt: '2026-01-02T03:04:05.000Z',
-  });
+  expect(events).toEqual([{ type: 'message', raw: report }]);
+  source.close();
   expect(socket.closeCalls).toBe(1);
 });
 
-test('После 15 секунд без сообщения возвращает успешный пустой ответ', async () => {
-  expect(AISSTREAM_TIMEOUT_MS).toBe(15_000);
-
+test('Передаёт ошибки источника, не раскрывая payload', async () => {
   const socket = new MockWebSocket();
-  const resultPromise = readFirstAISMessage('test-key', {
+  const source = createAISStreamEventSource('test-key', {
     createWebSocket: () => fakeSocket(socket),
-    timeoutMs: 10,
-    now: () => new Date('2026-01-02T03:04:05.000Z'),
   });
-  socket.open();
+  const events: SnapshotSourceEvent[] = [];
+  source.subscribe((event) => events.push(event));
 
-  const result = await resultPromise;
-  const response = createSnapshotSuccessResponse(result);
-  expect(response.status).toBe(200);
-  await expect(response.json()).resolves.toEqual({
-    ok: true,
-    raw: null,
-    collectedAt: '2026-01-02T03:04:05.000Z',
-  });
+  socket.message(JSON.stringify({ error: 'private provider details' }));
+  await Promise.resolve();
+
+  expect(events).toEqual([{ type: 'error', code: 'provider_error' }]);
+  source.close();
   expect(socket.closeCalls).toBe(1);
 });
 
-test('Если за срок не удалось подключиться, возвращает HTTP 502', async () => {
-  const socket = new MockWebSocket();
-  const resultPromise = readFirstAISMessage('test-key', {
-    createWebSocket: () => fakeSocket(socket),
-    timeoutMs: 10,
+test('Передаёт сбой подключения и закрытие активного соединения', () => {
+  const connectingSocket = new MockWebSocket();
+  const connectingSource = createAISStreamEventSource('test-key', {
+    createWebSocket: () => fakeSocket(connectingSocket),
   });
+  const connectionEvents: SnapshotSourceEvent[] = [];
+  connectingSource.subscribe((event) => connectionEvents.push(event));
+  connectingSocket.fail();
+  expect(connectionEvents).toEqual([
+    { type: 'error', code: 'connect_failed' },
+  ]);
+  connectingSource.close();
 
-  let error: unknown;
-  try {
-    await resultPromise;
-  } catch (caught) {
-    error = caught;
-  }
-
-  expect(error).toBeInstanceOf(AISStreamError);
-  const response = createSnapshotErrorResponse(
-    error,
-    '2026-01-02T03:00:00.000Z',
-  );
-  expect(response.status).toBe(502);
-  await expect(response.json()).resolves.toEqual({
-    ok: false,
-    attemptedAt: '2026-01-02T03:00:00.000Z',
-    error: {
-      code: 'connect_failed',
-      message: 'Не удалось подключиться к источнику',
-    },
+  const activeSocket = new MockWebSocket();
+  const activeSource = createAISStreamEventSource('test-key', {
+    createWebSocket: () => fakeSocket(activeSocket),
   });
-  expect(socket.closeCalls).toBe(1);
-});
-
-test('При ошибке WebSocket возвращает фиксированную ошибку подключения', async () => {
-  const socket = new MockWebSocket();
-  const resultPromise = readFirstAISMessage('test-key', {
-    createWebSocket: () => fakeSocket(socket),
-    timeoutMs: 1_000,
-  });
-  socket.fail();
-
-  let error: unknown;
-  try {
-    await resultPromise;
-  } catch (caught) {
-    error = caught;
-  }
-
-  const response = createSnapshotErrorResponse(
-    error,
-    '2026-01-02T03:00:00.000Z',
-  );
-  expect(response.status).toBe(502);
-  await expect(response.json()).resolves.toMatchObject({
-    ok: false,
-    error: {
-      code: 'connect_failed',
-      message: 'Не удалось подключиться к источнику',
-    },
-  });
-  expect(socket.closeCalls).toBe(1);
+  const activeEvents: SnapshotSourceEvent[] = [];
+  activeSource.subscribe((event) => activeEvents.push(event));
+  activeSocket.open();
+  activeSocket.disconnect();
+  expect(activeEvents).toEqual([{ type: 'close' }]);
+  activeSource.close();
+  expect(activeSocket.closeCalls).toBe(1);
 });

@@ -1,0 +1,36 @@
+{
+  "ok": true,
+  "raw": {
+    "MetaData": {
+      "MMSI": 235091175,
+      "MMSI_String": 235091175,
+      "ShipName": "OSPREY BA4",
+      "latitude": 50.85714,
+      "longitude": 0.9892,
+      "time_utc": "2026-11-26 18:52:09.438777476 +0000 UTC"
+    },
+    "MessageType": "PositionReport",
+    "Message": {
+      "PositionReport": {
+        "MessageID": 1,
+        "RepeatIndicator": 0,
+        "UserID": 235091175,
+        "Valid": true,
+        "NavigationalStatus": 0,
+        "RateOfTurn": 127,
+        "Sog": 6.9,
+        "PositionAccuracy": false,
+        "Longitude": 0.9891966666666666,
+        "Latitude": 50.857141666666664,
+        "Cog": 77.2,
+        "TrueHeading": 71,
+        "Timestamp": 8,
+        "SpecialManoeuvreIndicator": 0,
+        "Spare": 0,
+        "Raim": false,
+        "CommunicationState": 25808
+      }
+    }
+  },
+  "collectedAt": "2026-11-26T18:52:12.355Z"
+}

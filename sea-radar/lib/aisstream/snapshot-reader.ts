@@ -1,7 +1,12 @@
 import { MAP_CONFIG } from "../../config/map-config";
+import {
+  SnapshotCollectionError,
+  type SnapshotCollectionResult,
+  type SnapshotEventSource,
+  type SnapshotSourceEvent,
+} from "./snapshot-collector";
 
 export const AISSTREAM_SOCKET_URL = "wss://stream.aisstream.io/v0/stream";
-export const AISSTREAM_TIMEOUT_MS = 15_000;
 
 export type AISStreamErrorCode =
   | "no_api_key"
@@ -25,16 +30,8 @@ export class AISStreamError extends Error {
   }
 }
 
-export type FirstMessageResult = {
-  raw: unknown;
-  collectedAt: string;
-};
-
-export type SnapshotReaderOptions = {
+export type AISStreamEventSourceOptions = {
   createWebSocket?: (url: string) => WebSocket;
-  timeoutMs?: number;
-  now?: () => Date;
-  signal?: AbortSignal;
 };
 
 async function parseMessage(data: unknown): Promise<unknown> {
@@ -68,129 +65,124 @@ function isProviderError(raw: unknown): boolean {
   return "error" in raw || "Error" in raw;
 }
 
-export function readFirstAISMessage(
+export function createAISStreamEventSource(
   apiKey: string,
-  options: SnapshotReaderOptions = {},
-): Promise<FirstMessageResult> {
-  const timeoutMs = options.timeoutMs ?? AISSTREAM_TIMEOUT_MS;
-  const now = options.now ?? (() => new Date());
+  options: AISStreamEventSourceOptions = {},
+): SnapshotEventSource {
   const createWebSocket =
     options.createWebSocket ?? ((url: string) => new WebSocket(url));
+  const listeners = new Set<(event: SnapshotSourceEvent) => void>();
+  let socket: WebSocket | undefined;
+  let closed = false;
+  let subscribed = false;
 
-  return new Promise((resolve, reject) => {
-    let socket: WebSocket | undefined;
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    let opened = false;
-    let subscribed = false;
-    let settled = false;
+  const emit = (event: SnapshotSourceEvent) => {
+    if (closed) return;
+    listeners.forEach((listener) => listener(event));
+  };
 
-    const cleanup = () => {
-      if (timeoutId !== undefined) clearTimeout(timeoutId);
-      options.signal?.removeEventListener("abort", onAbort);
+  const onOpen = () => {
+    if (closed || !socket) return;
 
-      if (!socket) return;
-      socket.removeEventListener("open", onOpen);
-      socket.removeEventListener("message", onMessage);
-      socket.removeEventListener("error", onError);
-      socket.removeEventListener("close", onClose);
+    try {
+      socket.send(
+        JSON.stringify({
+          APIKey: apiKey,
+          BoundingBoxes: [MAP_CONFIG.regionBounds],
+          FilterMessageTypes: ["PositionReport"],
+        }),
+      );
+      subscribed = true;
+    } catch {
+      emit({ type: "error", code: "connect_failed" });
+    }
+  };
+
+  const onMessage = (event: MessageEvent) => {
+    if (closed) return;
+
+    void parseMessage(event.data)
+      .then((raw) => {
+        if (closed) return;
+        if (isProviderError(raw)) {
+          emit({ type: "error", code: "provider_error" });
+          return;
+        }
+        emit({ type: "message", raw });
+      })
+      .catch(() => emit({ type: "error", code: "provider_error" }));
+  };
+
+  const onError = () => {
+    emit({
+      type: "error",
+      code: subscribed ? "provider_error" : "connect_failed",
+    });
+  };
+
+  const onClose = () => {
+    if (subscribed) {
+      emit({ type: "close" });
+    } else {
+      emit({ type: "error", code: "connect_failed" });
+    }
+  };
+
+  const removeSocketListeners = () => {
+    if (!socket) return;
+    socket.removeEventListener("open", onOpen);
+    socket.removeEventListener("message", onMessage);
+    socket.removeEventListener("error", onError);
+    socket.removeEventListener("close", onClose);
+  };
+
+  return {
+    subscribe(listener) {
+      if (closed) {
+        listener({ type: "error", code: "connect_failed" });
+        return () => {};
+      }
+
+      listeners.add(listener);
+      if (!socket) {
+        try {
+          socket = createWebSocket(AISSTREAM_SOCKET_URL);
+          socket.addEventListener("open", onOpen);
+          socket.addEventListener("message", onMessage);
+          socket.addEventListener("error", onError);
+          socket.addEventListener("close", onClose);
+        } catch {
+          emit({ type: "error", code: "connect_failed" });
+        }
+      }
+
+      return () => listeners.delete(listener);
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      listeners.clear();
+      removeSocketListeners();
       try {
-        socket.close();
+        socket?.close();
       } catch {
         // The socket may already be closing or closed.
       }
-    };
-
-    const rejectWith = (code: AISStreamErrorCode) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(new AISStreamError(code));
-    };
-
-    const resolveWith = (result: FirstMessageResult) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve(result);
-    };
-
-    const onOpen = () => {
-      if (settled || !socket) return;
-      opened = true;
-
-      try {
-        socket.send(
-          JSON.stringify({
-            APIKey: apiKey,
-            BoundingBoxes: [MAP_CONFIG.regionBounds],
-            FilterMessageTypes: ["PositionReport"],
-          }),
-        );
-        subscribed = true;
-      } catch {
-        rejectWith("connect_failed");
-      }
-    };
-
-    const onMessage = (event: MessageEvent) => {
-      if (settled) return;
-      const collectedAt = now().toISOString();
-
-      void parseMessage(event.data)
-        .then((raw) => {
-          if (settled) return;
-          if (isProviderError(raw)) {
-            rejectWith("provider_error");
-            return;
-          }
-          resolveWith({ raw, collectedAt });
-        })
-        .catch(() => rejectWith("provider_error"));
-    };
-
-    const onError = () => {
-      rejectWith(subscribed ? "provider_error" : "connect_failed");
-    };
-
-    const onClose = () => {
-      rejectWith(subscribed ? "disconnected" : "connect_failed");
-    };
-
-    const onAbort = () => rejectWith("internal");
-
-    timeoutId = setTimeout(() => {
-      if (subscribed) {
-        resolveWith({ raw: null, collectedAt: now().toISOString() });
-      } else {
-        rejectWith("connect_failed");
-      }
-    }, timeoutMs);
-
-    if (options.signal?.aborted) {
-      rejectWith("internal");
-      return;
-    }
-    options.signal?.addEventListener("abort", onAbort, { once: true });
-
-    try {
-      socket = createWebSocket(AISSTREAM_SOCKET_URL);
-      socket.addEventListener("open", onOpen);
-      socket.addEventListener("message", onMessage);
-      socket.addEventListener("error", onError);
-      socket.addEventListener("close", onClose);
-    } catch {
-      rejectWith("connect_failed");
-    }
-  });
+    },
+  };
 }
 
 export function createSnapshotSuccessResponse(
-  result: FirstMessageResult,
+  result: SnapshotCollectionResult,
 ): Response {
   return Response.json({
     ok: true,
-    raw: result.raw,
+    vessels: result.vessels,
     collectedAt: result.collectedAt,
+    windowSeconds: result.windowSeconds,
+    count: result.count,
+    truncated: result.truncated,
+    reason: result.reason,
   });
 }
 
@@ -198,8 +190,12 @@ export function createSnapshotErrorResponse(
   error: unknown,
   attemptedAt: string,
 ): Response {
-  const code =
-    error instanceof AISStreamError ? error.code : "internal";
+  let code: AISStreamErrorCode = "internal";
+  if (error instanceof AISStreamError) {
+    code = error.code;
+  } else if (error instanceof SnapshotCollectionError) {
+    code = error.code === "cancelled" ? "internal" : error.code;
+  }
 
   return Response.json(
     {
