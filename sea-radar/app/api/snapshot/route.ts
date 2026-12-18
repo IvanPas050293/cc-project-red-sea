@@ -20,7 +20,7 @@ const serverClock: SnapshotClock = {
 };
 
 export async function GET(request: Request): Promise<Response> {
-  const attemptedAt = new Date().toISOString();
+  const attemptedAt = serverClock.now();
   const apiKey = getAISStreamApiKey();
 
   if (!apiKey) {

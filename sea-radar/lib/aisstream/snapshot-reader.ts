@@ -93,6 +93,7 @@ export function createAISStreamEventSource(
         }),
       );
       subscribed = true;
+      emit({ type: "subscribed" });
     } catch {
       emit({ type: "error", code: "connect_failed" });
     }

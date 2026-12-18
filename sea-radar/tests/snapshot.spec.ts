@@ -92,7 +92,10 @@ test('Открывает сокет и сразу отправляет подп�
   socket.message(JSON.stringify(report));
   await Promise.resolve();
 
-  expect(events).toEqual([{ type: 'message', raw: report }]);
+  expect(events).toEqual([
+    { type: 'subscribed' },
+    { type: 'message', raw: report },
+  ]);
   source.close();
   expect(socket.closeCalls).toBe(1);
 });
@@ -134,7 +137,10 @@ test('Передаёт сбой подключения и закрытие ак�
   activeSource.subscribe((event) => activeEvents.push(event));
   activeSocket.open();
   activeSocket.disconnect();
-  expect(activeEvents).toEqual([{ type: 'close' }]);
+  expect(activeEvents).toEqual([
+    { type: 'subscribed' },
+    { type: 'close' },
+  ]);
   activeSource.close();
   expect(activeSocket.closeCalls).toBe(1);
 });

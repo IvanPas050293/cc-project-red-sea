@@ -22,6 +22,7 @@ export type SnapshotSourceFailure =
   | "disconnected";
 
 export type SnapshotSourceEvent =
+  | { type: "subscribed" }
   | { type: "message"; raw: unknown }
   | { type: "error"; code: SnapshotSourceFailure }
   | { type: "close" };
@@ -56,6 +57,7 @@ export function collectSnapshot(
     let settled = false;
     let timerHandle: unknown;
     let timerStarted = false;
+    let subscriptionSent = false;
     let unsubscribe = () => {};
 
     const cleanup = () => {
@@ -106,6 +108,10 @@ export function collectSnapshot(
     const onEvent = (event: SnapshotSourceEvent) => {
       if (settled) return;
 
+      if (event.type === "subscribed") {
+        subscriptionSent = true;
+        return;
+      }
       if (event.type === "error") {
         fail(event.code);
         return;
@@ -135,10 +141,13 @@ export function collectSnapshot(
     signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
-      timerHandle = clock.setTimeout(
-        () => finish("window_elapsed", false),
-        AIS_SNAPSHOT_WINDOW_SECONDS * 1000,
-      );
+      timerHandle = clock.setTimeout(() => {
+        if (subscriptionSent) {
+          finish("window_elapsed", false);
+        } else {
+          fail("connect_failed");
+        }
+      }, AIS_SNAPSHOT_WINDOW_SECONDS * 1000);
       timerStarted = true;
       if (settled) return;
 

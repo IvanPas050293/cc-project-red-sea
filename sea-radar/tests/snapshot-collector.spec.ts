@@ -47,8 +47,11 @@ class FakeSource implements SnapshotEventSource {
   closeCalls = 0;
   private listeners = new Set<(event: SnapshotSourceEvent) => void>();
 
+  constructor(private readonly sendsSubscription = true) {}
+
   subscribe(listener: (event: SnapshotSourceEvent) => void): () => void {
     this.listeners.add(listener);
+    if (this.sendsSubscription) listener({ type: 'subscribed' });
     return () => this.listeners.delete(listener);
   }
 
@@ -133,6 +136,43 @@ test('Оставляет самую свежую позицию, а при ра�
   expect(source.closeCalls).toBe(1);
 });
 
+test('Более новое сообщение заменяет весь объект и очищает название до null', async () => {
+  const source = new FakeSource();
+  const clock = new FakeClock();
+  const resultPromise = collectSnapshot(source, clock);
+
+  source.emit({
+    type: 'message',
+    raw: positionReport('vessel-1', '2026-11-26T18:52:20.000Z', 51.01),
+  });
+  source.emit({
+    type: 'message',
+    raw: {
+      ...positionReport('vessel-1', '2026-11-26T18:52:21.000Z', 51.02),
+      MetaData: {
+        MMSI: 'vessel-1',
+        ShipName: '   ',
+        time_utc: '2026-11-26T18:52:21.000Z',
+      },
+    },
+  });
+  clock.elapseWindow();
+
+  const result = await resultPromise;
+  expect(result.vessels).toEqual([
+    {
+      id: 'vessel-1',
+      name: null,
+      lat: 51.02,
+      lon: 1.51,
+      speedKnots: 7.5,
+      courseDeg: 80,
+      timestamp: '2026-11-26T18:52:21.000Z',
+      source: 'aisstream',
+    },
+  ]);
+});
+
 test('Дубликаты не увеличивают count, а достижение 100 судов завершает сбор', async () => {
   const source = new FakeSource();
   const clock = new FakeClock();
@@ -172,6 +212,45 @@ test('Дубликаты не увеличивают count, а достижен�
     raw: positionReport('late-vessel', '2026-11-26T18:52:23.000Z'),
   });
   expect(result.vessels).toHaveLength(100);
+});
+
+test('Сто повторов одного судна не завершают сбор раньше окна', async () => {
+  const source = new FakeSource();
+  const clock = new FakeClock();
+  const resultPromise = collectSnapshot(source, clock);
+
+  for (let index = 0; index < 100; index += 1) {
+    source.emit({
+      type: 'message',
+      raw: positionReport('vessel-1', '2026-11-26T18:52:20.000Z'),
+    });
+  }
+
+  expect(source.closeCalls).toBe(0);
+  expect(clock.pendingTimerCount).toBe(1);
+  clock.elapseWindow();
+
+  await expect(resultPromise).resolves.toMatchObject({
+    ok: true,
+    count: 1,
+    truncated: false,
+    reason: 'window_elapsed',
+    collectedAt: '2026-11-26T18:52:39.000Z',
+  });
+  expect(source.closeCalls).toBe(1);
+  expect(clock.pendingTimerCount).toBe(0);
+});
+
+test('Истечение окна до отправки подписки считается connect_failed', async () => {
+  const source = new FakeSource(false);
+  const clock = new FakeClock();
+  const resultPromise = collectSnapshot(source, clock);
+
+  clock.elapseWindow();
+
+  await expect(resultPromise).rejects.toMatchObject({ code: 'connect_failed' });
+  expect(source.closeCalls).toBe(1);
+  expect(clock.pendingTimerCount).toBe(0);
 });
 
 test('Игнорирует невалидные отчёты и завершает пустое окно успешно', async () => {
@@ -220,18 +299,43 @@ test('Сбой подключения отклоняет сбор', async () => 
   expect(clock.pendingTimerCount).toBe(0);
 });
 
-test('Ошибка источника после частичных сообщений отклоняет сбор без результата', async () => {
+test('Ошибка источника после трёх сообщений отклоняет сбор без частичного результата', async () => {
   const source = new FakeSource();
   const clock = new FakeClock();
   const resultPromise = collectSnapshot(source, clock);
 
-  source.emit({
-    type: 'message',
-    raw: positionReport('vessel-1', '2026-11-26T18:52:20.000Z'),
-  });
+  for (let index = 1; index <= 3; index += 1) {
+    source.emit({
+      type: 'message',
+      raw: positionReport(`vessel-${index}`, '2026-11-26T18:52:20.000Z'),
+    });
+  }
   source.emit({ type: 'error', code: 'provider_error' });
 
   await expect(resultPromise).rejects.toMatchObject({ code: 'provider_error' });
+  expect(source.closeCalls).toBe(1);
+  expect(clock.pendingTimerCount).toBe(0);
+});
+
+test('Ошибка после завершения по лимиту не меняет успешный результат', async () => {
+  const source = new FakeSource();
+  const clock = new FakeClock();
+  const resultPromise = collectSnapshot(source, clock);
+
+  for (let index = 1; index <= 100; index += 1) {
+    source.emit({
+      type: 'message',
+      raw: positionReport(`vessel-${index}`, '2026-11-26T18:52:20.000Z'),
+    });
+  }
+
+  const result = await resultPromise;
+  source.emit({ type: 'error', code: 'provider_error' });
+  expect(result).toMatchObject({
+    count: 100,
+    truncated: true,
+    reason: 'limit_reached',
+  });
   expect(source.closeCalls).toBe(1);
   expect(clock.pendingTimerCount).toBe(0);
 });
@@ -240,6 +344,12 @@ test('Обрыв соединения и отмена отклоняют сбо�
   const disconnectSource = new FakeSource();
   const disconnectClock = new FakeClock();
   const disconnectPromise = collectSnapshot(disconnectSource, disconnectClock);
+  for (let index = 1; index <= 3; index += 1) {
+    disconnectSource.emit({
+      type: 'message',
+      raw: positionReport(`vessel-${index}`, '2026-11-26T18:52:20.000Z'),
+    });
+  }
   disconnectSource.emit({ type: 'close' });
   await expect(disconnectPromise).rejects.toMatchObject({ code: 'disconnected' });
   expect(disconnectSource.closeCalls).toBe(1);

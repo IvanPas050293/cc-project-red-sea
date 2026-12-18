@@ -15,7 +15,21 @@ export default defineConfig({
   },
   projects: [
     {
+      name: 'node',
+      testMatch: [
+        '**/position-report.spec.ts',
+        '**/snapshot-collector.spec.ts',
+        '**/snapshot.spec.ts',
+      ],
+      use: {},
+    },
+    {
       name: 'chromium',
+      testIgnore: [
+        '**/position-report.spec.ts',
+        '**/snapshot-collector.spec.ts',
+        '**/snapshot.spec.ts',
+      ],
       use: { ...devices['Desktop Chrome'] },
     },
   ],

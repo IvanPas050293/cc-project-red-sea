@@ -17,21 +17,16 @@ type ReportOverrides = {
   };
 };
 
-function makeReport(overrides: ReportOverrides = {}) {
+function makeSyntheticReport(overrides: ReportOverrides = {}) {
+  const base = structuredClone(sample.raw);
   return {
-    MessageType: overrides.messageType ?? 'PositionReport',
-    MetaData: {
-      MMSI: 235091175,
-      ShipName: 'OSPREY BA4',
-      time_utc: '2026-11-26 18:52:09.438777476 +0000 UTC',
-      ...overrides.metadata,
-    },
+    ...base,
+    MessageType: overrides.messageType ?? base.MessageType,
+    MetaData: { ...base.MetaData, ...overrides.metadata },
     Message: {
+      ...base.Message,
       PositionReport: {
-        Latitude: 50.857141666666664,
-        Longitude: 0.9891966666666666,
-        Sog: 6.9,
-        Cog: 77.2,
+        ...base.Message.PositionReport,
         ...overrides.position,
       },
     },
@@ -51,10 +46,10 @@ test('Преобразует образец AIS в судно по полям Po
   });
 });
 
-test('Обрезает название и оставляет неизвестные speed и course как null', () => {
+test('Синтетический вариант обрезает название и оставляет неизвестные speed и course как null', () => {
   expect(
     positionReportToVessel(
-      makeReport({
+      makeSyntheticReport({
         metadata: { ShipName: '  OSPREY BA4  ' },
         position: { Sog: undefined, Cog: 360 },
       }),
@@ -71,59 +66,65 @@ test('Обрезает название и оставляет неизвестн
   });
 });
 
-test('Пустое или отсутствующее MMSI и непарсимое время отбрасывают отчёт', () => {
+test('Синтетические варианты с пустым MMSI или неверным временем отбрасываются', () => {
   for (const mmsi of [undefined, null, '', '   ']) {
-    expect(positionReportToVessel(makeReport({ metadata: { MMSI: mmsi } }))).toBeNull();
+    expect(positionReportToVessel(makeSyntheticReport({ metadata: { MMSI: mmsi } }))).toBeNull();
   }
 
   for (const timeUtc of [undefined, '', 'not a date', '2026-02-30 12:00:00 +0000 UTC']) {
     expect(
-      positionReportToVessel(makeReport({ metadata: { time_utc: timeUtc } })),
+      positionReportToVessel(makeSyntheticReport({ metadata: { time_utc: timeUtc } })),
     ).toBeNull();
   }
 });
 
-test('Нечисловые и выходящие за диапазон координаты отбрасывают отчёт', () => {
+test('Синтетические координаты вне диапазона и строковые координаты отбрасываются', () => {
   for (const latitude of [undefined, '50.8', Number.NaN, 91, -91]) {
     expect(
-      positionReportToVessel(makeReport({ position: { Latitude: latitude } })),
+      positionReportToVessel(makeSyntheticReport({ position: { Latitude: latitude } })),
     ).toBeNull();
   }
 
   for (const longitude of [undefined, '1.2', Number.NaN, 181, -181]) {
     expect(
-      positionReportToVessel(makeReport({ position: { Longitude: longitude } })),
+      positionReportToVessel(makeSyntheticReport({ position: { Longitude: longitude } })),
     ).toBeNull();
   }
+
+  expect(
+    positionReportToVessel(
+      makeSyntheticReport({ position: { Latitude: 95, Longitude: -200 } }),
+    ),
+  ).toBeNull();
 });
 
-test('Скорость и курс принимают ноль, а значения вне диапазонов становятся null', () => {
+test('Синтетические варианты сохраняют нулевые скорость и курс, остальные значения валидируют', () => {
   const zeroValues = positionReportToVessel(
-    makeReport({ position: { Sog: 0, Cog: 0 } }),
+    makeSyntheticReport({ position: { Sog: 0, Cog: 0 } }),
   );
   expect(zeroValues?.speedKnots).toBe(0);
   expect(zeroValues?.courseDeg).toBe(0);
 
   for (const speedKnots of [-1, 102.3, Number.POSITIVE_INFINITY, '8']) {
     expect(
-      positionReportToVessel(makeReport({ position: { Sog: speedKnots } }))
+      positionReportToVessel(makeSyntheticReport({ position: { Sog: speedKnots } }))
         ?.speedKnots,
     ).toBeNull();
   }
 
   for (const courseDeg of [-1, 360, Number.POSITIVE_INFINITY, '90']) {
     expect(
-      positionReportToVessel(makeReport({ position: { Cog: courseDeg } }))
+      positionReportToVessel(makeSyntheticReport({ position: { Cog: courseDeg } }))
         ?.courseDeg,
     ).toBeNull();
   }
 });
 
-test('Отклоняет сообщение другого типа и пустое название делает null', () => {
+test('Синтетическое неподходящее сообщение отклоняется, пустое название становится null', () => {
   expect(
-    positionReportToVessel(makeReport({ messageType: 'SubscriptionConfirmation' })),
+    positionReportToVessel(makeSyntheticReport({ messageType: 'SubscriptionConfirmation' })),
   ).toBeNull();
   expect(
-    positionReportToVessel(makeReport({ metadata: { ShipName: '   ' } }))?.name,
+    positionReportToVessel(makeSyntheticReport({ metadata: { ShipName: '   ' } }))?.name,
   ).toBeNull();
 });
